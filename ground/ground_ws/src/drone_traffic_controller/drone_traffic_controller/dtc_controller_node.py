@@ -20,6 +20,7 @@ class DTCController(Node):
         self.quad_to_alt = 40.0
         self.vtol_to_alt = 40.0
         self.tail_to_alt = 40.0
+        self.plane_to_alt = 80.0
         self.poly_alt = 90.0
         self.poly_radius = 40.0
         self.poly_center_e = 30.0
@@ -35,10 +36,12 @@ class DTCController(Node):
         self.nq = int(os.environ.get('num_quads', os.environ.get('NUM_QUADS', '1')))
         self.nv = int(os.environ.get('num_vtols', os.environ.get('NUM_VTOLS', '0')))
         self.nt = int(os.environ.get('num_tails', os.environ.get('NUM_TAILS', '0')))
+        self.np = int(os.environ.get('num_planes', os.environ.get('NUM_PLANES', '0')))
         self.quad_ids = list(range(1, self.nq + 1))
         self.vtol_ids = list(range(self.nq + 1, self.nq + self.nv + 1))
         self.tail_ids = list(range(self.nq + self.nv + 1, self.nq + self.nv + self.nt + 1))
-        self.expected_ids = self.quad_ids + self.vtol_ids + self.tail_ids
+        self.plane_ids = list(range(self.nq + self.nv + self.nt + 1, self.nq + self.nv + self.nt + self.np + 1))
+        self.expected_ids = self.quad_ids + self.vtol_ids + self.tail_ids + self.plane_ids
         self.drones = {i: {'home': None, 'curr': None, 'alt': 0.0, 'target_enu': None, 'track_age': math.inf} for i in self.expected_ids}
         self.MAX_TRACK_AGE_SEC = 2.0 # Maximum acceptable age (in seconds) of track information to trigger an advance in the state machine
         self.state = 'WAIT_HOMES'
@@ -72,13 +75,16 @@ class DTCController(Node):
                     self.send_cmd(did, 'takeoff', alt=self.vtol_to_alt)
                 for did in self.tail_ids:
                     self.send_cmd(did, 'takeoff', alt=self.tail_to_alt)
+                for did in self.plane_ids:
+                    self.send_cmd(did, 'takeoff', alt=self.plane_to_alt)
                 self.state = 'WAIT_TAKEOFF'
 
         elif self.state == 'WAIT_TAKEOFF':
             quads_ready = all(d['alt'] >= (d['home'][2] + self.quad_to_alt - 2.0) for d_id, d in self.drones.items() if d_id in self.quad_ids)
             vtols_ready = all(d['alt'] >= (d['home'][2] + self.vtol_to_alt - 2.0) for d_id, d in self.drones.items() if d_id in self.vtol_ids)
             tails_ready = all(d['alt'] >= (d['home'][2] + self.tail_to_alt - 2.0) for d_id, d in self.drones.items() if d_id in self.tail_ids)
-            if quads_ready and (vtols_ready or self.nv == 0) and (tails_ready or self.nt == 0):
+            planes_ready = all(d['alt'] >= (d['home'][2] + self.plane_to_alt - 5.0) for d_id, d in self.drones.items() if d_id in self.plane_ids)
+            if quads_ready and (vtols_ready or self.nv == 0) and (tails_ready or self.nt == 0) and (planes_ready or self.np == 0):
                 self.get_logger().info("Takeoffs complete. Starting formation.")
                 self.command_vtol_orbits()
                 self.command_tail_orbits()

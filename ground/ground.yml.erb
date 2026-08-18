@@ -6,7 +6,8 @@
   num_quads = ENV.fetch('NUM_QUADS', 1).to_i
   num_vtols = ENV.fetch('NUM_VTOLS', 0).to_i
   num_tails = ENV.fetch('NUM_TAILS', 0).to_i
-  num_drones = num_quads + num_vtols + num_tails
+  num_planes = ENV.fetch('NUM_PLANES', 0).to_i
+  num_drones = num_quads + num_vtols + num_tails + num_planes
 
   simulated_time = ENV.fetch('SIMULATED_TIME', 'false') == 'true'
   remote_video_streams = ENV.fetch('REMOTE_VIDEO_STREAMS', 'false') == 'true'

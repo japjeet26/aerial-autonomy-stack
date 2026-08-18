@@ -19,6 +19,7 @@ GROUND_ID="${GROUND_ID:-101}" # Last byte of the ground container IP (default = 
 NUM_QUADS="${NUM_QUADS:-1}" # Number of quadcopters (default = 1)
 NUM_VTOLS="${NUM_VTOLS:-0}" # Number of VTOLs (default = 0)
 NUM_TAILS="${NUM_TAILS:-0}" # Number of tailsitters (default = 0)
+NUM_PLANES="${NUM_PLANES:-0}" # Number of fixed-wing survey planes (default = 0; PX4 only)
 WORLD="${WORLD:-impalpable_greyness}" # Options: impalpable_greyness (default), apple_orchard, crematoria, shibuya_crossing, swiss_town, waterworld
 #
 DEV="${DEV:-false}" # Options: true, false (default)
@@ -60,10 +61,14 @@ check_enum AUTOPILOT px4 ardupilot
 check_enum ODOM none openvins fastlio superodom mimosa
 check_enum WORLD impalpable_greyness apple_orchard crematoria shibuya_crossing swiss_town waterworld
 for v in HEADLESS CAMERA LIDAR DEV HITL GND_CONTAINER START_AS_PAUSED PLOT USE_GPU; do check_enum "$v" true false; done
-for v in NUM_QUADS NUM_VTOLS NUM_TAILS; do check_int "$v" 0 99; done
+for v in NUM_QUADS NUM_VTOLS NUM_TAILS NUM_PLANES; do check_int "$v" 0 99; done
 for v in SIM_ID GROUND_ID; do check_int "$v" 100 101; done
 check_int INSTANCE 0 99
 check_num RTF
+if [[ "$NUM_PLANES" -gt 0 && "$AUTOPILOT" != "px4" ]]; then
+  echo "ERROR: NUM_PLANES (wildfire_survey_fw) currently requires AUTOPILOT=px4" >&2
+  exit 1
+fi
 print_envvars
 
 # Set unique subnets and container/network names based on INSTANCE
@@ -161,7 +166,7 @@ if [[ "$DESK_ENV" == "headless" ]]; then
   --env GST_DEBUG=3 \
   $GPU_OPTS \
   --env AUTOPILOT=$AUTOPILOT --env HEADLESS=$HEADLESS --env CAMERA=$CAMERA --env LIDAR=$LIDAR \
-  --env NUM_QUADS=$NUM_QUADS --env NUM_VTOLS=$NUM_VTOLS --env NUM_TAILS=$NUM_TAILS --env WORLD=$WORLD \
+  --env NUM_QUADS=$NUM_QUADS --env NUM_VTOLS=$NUM_VTOLS --env NUM_TAILS=$NUM_TAILS --env NUM_PLANES=$NUM_PLANES --env WORLD=$WORLD \
   --env SIMULATED_TIME=true --env RTF=$RTF --env START_AS_PAUSED=$START_AS_PAUSED \
   --env SIM_SUBNET=$SIM_SUBNET --env GROUND_ID=$GROUND_ID \
   --env GND_CONTAINER=$GND_CONTAINER \
@@ -175,7 +180,7 @@ else
   --env DISPLAY=$DISPLAY --env QT_X11_NO_MITSHM=1 --env XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR --env GST_DEBUG=3 \
   $GPU_OPTS \
   --env AUTOPILOT=$AUTOPILOT --env HEADLESS=$HEADLESS --env CAMERA=$CAMERA --env LIDAR=$LIDAR \
-  --env NUM_QUADS=$NUM_QUADS --env NUM_VTOLS=$NUM_VTOLS --env NUM_TAILS=$NUM_TAILS --env WORLD=$WORLD \
+  --env NUM_QUADS=$NUM_QUADS --env NUM_VTOLS=$NUM_VTOLS --env NUM_TAILS=$NUM_TAILS --env NUM_PLANES=$NUM_PLANES --env WORLD=$WORLD \
   --env SIMULATED_TIME=true --env RTF=$RTF --env START_AS_PAUSED=$START_AS_PAUSED \
   --env SIM_SUBNET=$SIM_SUBNET --env GROUND_ID=$GROUND_ID \
   --env GND_CONTAINER=$GND_CONTAINER \
@@ -213,7 +218,7 @@ if [[ "$HITL" == "false" ]]; then
       --env GST_DEBUG=3 \
       $GPU_OPTS \
       --env HEADLESS=$HEADLESS \
-      --env NUM_QUADS=$NUM_QUADS --env NUM_VTOLS=$NUM_VTOLS --env NUM_TAILS=$NUM_TAILS \
+      --env NUM_QUADS=$NUM_QUADS --env NUM_VTOLS=$NUM_VTOLS --env NUM_TAILS=$NUM_TAILS --env NUM_PLANES=$NUM_PLANES \
       --env SIMULATED_TIME=true \
       --env ROS_DOMAIN_ID=$GROUND_ID \
       --env HOST_INPUT_GID=$(getent group input | cut -d: -f3) \
@@ -226,7 +231,7 @@ if [[ "$HITL" == "false" ]]; then
       --env DISPLAY=$DISPLAY --env QT_X11_NO_MITSHM=1 --env XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR --env GST_DEBUG=3 \
       $GPU_OPTS \
       --env HEADLESS=$HEADLESS \
-      --env NUM_QUADS=$NUM_QUADS --env NUM_VTOLS=$NUM_VTOLS --env NUM_TAILS=$NUM_TAILS \
+      --env NUM_QUADS=$NUM_QUADS --env NUM_VTOLS=$NUM_VTOLS --env NUM_TAILS=$NUM_TAILS --env NUM_PLANES=$NUM_PLANES \
       --env SIMULATED_TIME=true \
       --env ROS_DOMAIN_ID=$GROUND_ID \
       --env HOST_INPUT_GID=$(getent group input | cut -d: -f3) \
@@ -308,11 +313,13 @@ if [[ "$HITL" == "false" ]]; then
   launch_aircraft_containers "vtol" $NUM_VTOLS
   # Launch the Tailsitter containers
   launch_aircraft_containers "tail" $NUM_TAILS
+  # Launch the fixed-wing survey plane containers
+  launch_aircraft_containers "plane" $NUM_PLANES
 
   if [[ "$GND_CONTAINER" == "true" ]]; then
     sleep 2.0 # Once all containers are up, connect ground and aircraft containers to the air network
     docker network connect --ip=${AIR_SUBNET}.90.$GROUND_ID $AIR_NET_NAME $GND_CONT_NAME
-    for i in $(seq 1 $((NUM_QUADS + NUM_VTOLS + NUM_TAILS))); do
+    for i in $(seq 1 $((NUM_QUADS + NUM_VTOLS + NUM_TAILS + NUM_PLANES))); do
       docker network connect --ip=${AIR_SUBNET}.90.$i $AIR_NET_NAME "aircraft-container-inst${INSTANCE}_${i}"
     done
   fi
@@ -326,7 +333,7 @@ read -n 1 -s # Wait for user input
 cleanup() {
   # Copy autopilot SITL logs to the host
   PLOT_DIR="${SCRIPT_DIR}/logs/postmortem_$(date +%Y-%m-%d_%H-%M-%S)"
-  NUM_DRONES=$((NUM_QUADS + NUM_VTOLS + NUM_TAILS))
+  NUM_DRONES=$((NUM_QUADS + NUM_VTOLS + NUM_TAILS + NUM_PLANES))
   echo "Copying the latest log of $NUM_DRONES drone(s) to $PLOT_DIR..."
   mkdir -p "$PLOT_DIR" 2>/dev/null || echo "Could not create $PLOT_DIR"
   for i in $(seq 1 $NUM_DRONES); do
